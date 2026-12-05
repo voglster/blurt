@@ -28,12 +28,16 @@ def test_healthy_speech_raises_nothing() -> None:
     assert feed(MicMonitor(), chunk(dbfs(-16)), 6) is None
 
 
-def test_no_warning_during_the_grace_period_even_in_silence() -> None:
-    assert feed(MicMonitor(), chunk(0), 3.5) is None
+def test_no_warning_in_the_first_second_even_in_silence() -> None:
+    assert feed(MicMonitor(), chunk(0), 1.2) is None
 
 
-def test_silence_past_the_grace_period_is_no_sound() -> None:
-    assert feed(MicMonitor(), chunk(0), 4.5) is MicProblem.SILENT
+def test_silence_is_flagged_within_two_seconds() -> None:
+    assert feed(MicMonitor(), chunk(0), 1.7) is MicProblem.SILENT
+
+
+def test_a_soft_start_is_not_called_too_quiet_early() -> None:
+    assert feed(MicMonitor(), chunk(dbfs(-48)), 3.5) is None
 
 
 def test_a_voice_that_never_gets_loud_is_too_quiet() -> None:

@@ -15,9 +15,12 @@ SAMPLE_RATE = 16000
 FULL_SCALE = 32768
 # pw-cat records a full-scale click in its first chunk; it is not the user.
 STARTUP_SKIP_S = 0.2
-# Long enough for the user to start talking; the noise filter outputs exact
-# silence until it hears a voice, so a quiet start is normal.
-GRACE_S = 4.0
+# Total silence is flagged fast: a dead mic should show before the user has said
+# much. The noise filter also outputs exact silence before the first word, so
+# the warning can flash during a pause; it clears as soon as sound arrives.
+SILENT_GRACE_S = 1.5
+# A voice that starts soft is normal, so "too quiet" waits longer.
+QUIET_GRACE_S = 4.0
 SILENT_BELOW_DBFS = -70.0
 # Healthy speech averages -25..-35 dBFS per 100 ms; the mis-gained FIFINE sat
 # around -45..-58 with the room nearly as loud.
@@ -62,8 +65,9 @@ class MicMonitor:
 
         if self._clipped >= CLIPPED_SAMPLES_LIMIT:
             return MicProblem.CLIPPING
-        if self._loud_chunks >= VOICE_CHUNKS or self._samples < GRACE_S * SAMPLE_RATE:
+        elapsed_s = self._samples / SAMPLE_RATE
+        if self._loud_chunks >= VOICE_CHUNKS or elapsed_s < SILENT_GRACE_S:
             return None
         if self._audible_chunks < VOICE_CHUNKS:
             return MicProblem.SILENT
-        return MicProblem.QUIET
+        return MicProblem.QUIET if elapsed_s >= QUIET_GRACE_S else None
