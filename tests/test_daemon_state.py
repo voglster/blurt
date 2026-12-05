@@ -205,11 +205,12 @@ async def test_watch_mic_flags_a_dead_mic_then_clears_when_the_voice_arrives(mon
     async def audio():
         for _ in range(45):
             yield silence
-        yield speech
+        for _ in range(3):
+            yield speech
 
     passed = [c async for c in d._watch_mic(audio())]
 
-    assert len(passed) == 46
+    assert len(passed) == 48
     warnings = [c.args[0] for c in d._overlay.set_warning.call_args_list]
     assert warnings == [
         "Mic problem: no sound from Mic (noise suppressed). Muted or unplugged?",

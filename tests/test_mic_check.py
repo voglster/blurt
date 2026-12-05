@@ -43,12 +43,12 @@ def test_a_voice_that_never_gets_loud_is_too_quiet() -> None:
 def test_speaking_up_clears_a_quiet_warning() -> None:
     m = MicMonitor()
     assert feed(m, chunk(0), 4.5) is MicProblem.SILENT
-    assert m.feed(chunk(dbfs(-18))) is None
+    assert feed(m, chunk(dbfs(-18)), 0.3) is None
 
 
 def test_sustained_clipping_warns_at_once_and_stays() -> None:
     m = MicMonitor()
-    assert feed(m, chunk(dbfs(-6), clipped=10), 0.5) is MicProblem.CLIPPING
+    assert feed(m, chunk(dbfs(-6), clipped=10), 0.7) is MicProblem.CLIPPING
     assert feed(m, chunk(dbfs(-20)), 2) is MicProblem.CLIPPING
 
 
@@ -56,3 +56,16 @@ def test_an_isolated_pop_is_not_clipping() -> None:
     m = MicMonitor()
     m.feed(chunk(dbfs(-16), clipped=1))
     assert feed(m, chunk(dbfs(-16)), 5) is None
+
+
+def test_the_click_pw_cat_records_at_startup_does_not_hide_a_dead_mic() -> None:
+    m = MicMonitor()
+    m.feed(chunk(0, clipped=1))
+    assert feed(m, chunk(0), 4.5) is MicProblem.SILENT
+
+
+def test_a_few_loud_clicks_do_not_count_as_a_voice() -> None:
+    m = MicMonitor()
+    feed(m, chunk(0), 1)
+    m.feed(chunk(0, clipped=1))
+    assert feed(m, chunk(0), 3.5) is MicProblem.SILENT

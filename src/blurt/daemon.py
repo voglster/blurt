@@ -262,6 +262,7 @@ class Daemon:
             problem = monitor.feed(chunk)
             if problem is not shown:
                 shown = problem
+                log.info("mic check: %s", problem.value if problem else "ok")
                 self._overlay.set_warning(None if problem is None else _mic_warning(problem))
             yield chunk
 
