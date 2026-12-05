@@ -7,12 +7,23 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class WhisperConfig:
-    backend: str = "wyoming"   # "wyoming" or "whisperlive"
+    backend: str = "wyoming"   # "wyoming", "whisperlive", or "nemotron" (see [nemotron])
     host: str = "localhost"
     port: int = 10300
     model: str = "small.en"    # whisperlive only
     # No-op: WhisperLive takes VAD as a server launch flag and ignores this field.
     use_vad: bool = True
+
+
+@dataclass(frozen=True)
+class NemotronConfig:
+    """blurt's Nemotron streaming server (server/nemotron/). Boosts `[stt] hotwords`."""
+    host: str = "localhost"
+    port: int = 9201
+    # Look-ahead in 80 ms frames: 0, 1, 6, 13 = 80 ms, 160 ms, 560 ms, 1.12 s.
+    # More look-ahead punctuates better; less makes live text trail speech less.
+    att_context: int = 6
+    boost_alpha: float = 2.0
 
 
 @dataclass(frozen=True)
@@ -74,6 +85,7 @@ class ClipboardConfig:
 @dataclass(frozen=True)
 class Config:
     whisper: WhisperConfig = field(default_factory=WhisperConfig)
+    nemotron: NemotronConfig = field(default_factory=NemotronConfig)
     stt: SttConfig = field(default_factory=SttConfig)
     cleanup: CleanupConfig = field(default_factory=CleanupConfig)
     hotkeys: tuple[HotkeyConfig, ...] = (HotkeyConfig(),)
@@ -113,6 +125,7 @@ def load(path: Path | None = None) -> Config:
         data = tomllib.load(f)
     return Config(
         whisper=WhisperConfig(**data.get("whisper", {})),
+        nemotron=NemotronConfig(**data.get("nemotron", {})),
         stt=SttConfig(**data.get("stt", {})),
         cleanup=CleanupConfig(**data.get("cleanup", {})),
         hotkeys=_hotkeys(data),

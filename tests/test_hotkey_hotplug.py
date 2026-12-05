@@ -6,7 +6,6 @@ again after it is unplugged and plugged back in, without a daemon restart.
 
 import asyncio
 
-import pytest
 from evdev import ecodes
 
 from blurt.config import HotkeyConfig

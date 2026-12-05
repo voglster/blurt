@@ -21,7 +21,12 @@ from blurt.overlay import Overlay, OverlayConfig
 from blurt.session import is_wayland
 from blurt.tray import Tray, TrayState
 from blurt.watchdog import Watchdog
-from blurt.whisper_client import WhisperLiveServer, WhisperSession, WyomingServer
+from blurt.whisper_client import (
+    NemotronServer,
+    WhisperLiveServer,
+    WhisperSession,
+    WyomingServer,
+)
 
 log = logging.getLogger(__name__)
 
@@ -79,7 +84,15 @@ class Daemon:
             timeout_ms=self._cfg.cleanup.timeout_ms,
             vocabulary=self._cfg.stt.hotwords,
         )
-        if self._cfg.whisper.backend == "whisperlive":
+        if self._cfg.whisper.backend == "nemotron":
+            self._whisper_server = NemotronServer(
+                host=self._cfg.nemotron.host,
+                port=self._cfg.nemotron.port,
+                att_context=self._cfg.nemotron.att_context,
+                hotwords=self._cfg.stt.hotwords,
+                boost_alpha=self._cfg.nemotron.boost_alpha,
+            )
+        elif self._cfg.whisper.backend == "whisperlive":
             self._whisper_server = WhisperLiveServer(
                 host=self._cfg.whisper.host,
                 port=self._cfg.whisper.port,
@@ -280,14 +293,19 @@ class Daemon:
         self._state = State.FINALIZING
         self._set_tray(self._state)
 
-        # Snapshot what the overlay showed — that's what the user committed to.
-        text = self._current_text
-
-        # Tear down audio and the whisper session in the background. Don't wait.
+        # Stopping the audio ends the stream, which is what lets a streaming
+        # backend flush its look-ahead and send the final transcript.
         if self._audio is not None:
             await self._audio.stop()
             self._audio = None
         _ms("audio-stopped")
+        if outcome != Outcome.CANCEL:
+            await self._await_final_transcript()
+            _ms("final-awaited")
+
+        # What the overlay shows now is what the user committed to.
+        text = self._current_text
+
         if self._session_task is not None and not self._session_task.done():
             self._session_task.cancel()
         self._session_task = None
@@ -335,6 +353,20 @@ class Daemon:
         self._set_tray(self._state)
         self._target_window = None
         _ms("done")
+
+    async def _await_final_transcript(self) -> None:
+        """Give the backend up to `final_wait_s` to replace the trailing partial
+        with its final transcript; on timeout the last partial stands."""
+        wait_s = self._whisper_server.final_wait_s
+        task = self._session_task
+        if wait_s <= 0 or task is None or task.done():
+            return
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=wait_s)
+        except asyncio.TimeoutError:
+            log.info("final transcript not back within %.0fms; using last partial", wait_s * 1000)
+        except Exception:
+            pass
 
     async def _handle_key(self, ke: Event) -> None:
         if self._state == State.IDLE:

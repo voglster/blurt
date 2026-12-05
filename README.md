@@ -92,6 +92,30 @@ setup you actually dictate under. Override with `--initial-prompt` / `--hotwords
 
 ## Model selection
 
+**2026-12-05: switched to NVIDIA Nemotron Speech Streaming 0.6B** (`backend = "nemotron"`),
+served by `server/nemotron/`. Unlike Whisper it is a true streaming model: text trails
+speech by the configured look-ahead instead of waiting on a 1 s buffer, and its final
+transcript lands ~85 ms after the audio ends, so committing now waits for it (up to
+500 ms) instead of typing a partial that is missing the last words. `[stt] hotwords` are
+applied as GPU phrase boosting, which carries vocabulary the way `initial_prompt` did.
+
+Bake-off on the same fixtures streamed at real-time pace, with babble (time-reversed
+speech from the other fixtures, i.e. voices from another room) mixed in:
+
+| | WhisperLive + turbo | Kyutai STT 1B | **Nemotron, 560 ms + boost** |
+|---|---|---|---|
+| WER clean | 0.000 | 0.046 | **0.000** |
+| WER babble 10 dB | 0.059 | 0.145 | **0.021** |
+| WER babble 5 dB | 0.131 | 0.385 | **0.128** |
+| stop → final text | 850 ms | 200 ms | **85 ms** |
+| VRAM | ~2.3 GB | ~2.7 GB | **~1.5 GB** |
+
+Kyutai lost on jargon ("kubectl" → "cube control") and noise, and has no vocabulary
+biasing; a llama3.2 cleanup pass over its output made accuracy worse and cost ~700 ms.
+At 160 ms look-ahead Nemotron scored the same but dropped or misplaced punctuation.
+
+The Whisper findings below are kept for anyone running the `whisperlive` backend.
+
 Benchmarked 2026-07-25 on an RTX 3080 with `blurt bench-stt` against recorded
 fixtures, then re-tested under noise and on short clips.
 **Result: `deepdml/faster-whisper-large-v3-turbo-ct2`.**

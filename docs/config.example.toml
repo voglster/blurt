@@ -1,11 +1,18 @@
 # Copy to ~/.config/blurt/config.toml and edit.
 
 [whisper]
-backend = "whisperlive"   # "whisperlive" (streaming) or "wyoming" (batch)
+backend = "nemotron"      # "nemotron" (true streaming, see [nemotron]), "whisperlive", or "wyoming" (batch)
 host = "your-stt-host"
 port = 9091
 model = "deepdml/faster-whisper-large-v3-turbo-ct2"   # ADVISORY if the server pins one via -fw
 use_vad = true            # keep on: off, Whisper hallucinates text over thinking pauses
+
+[nemotron]
+# blurt's own server: server/nemotron/ (docker compose up -d --build on the GPU host).
+host = "your-stt-host"
+port = 9201
+att_context = 6     # look-ahead in 80 ms frames: 1 = 160 ms (live text trails less), 6 = 560 ms (better punctuation)
+boost_alpha = 2.0   # how hard [stt] hotwords are boosted; 0 disables
 
 [stt]
 # Biases decoding toward this vocabulary. Costs no extra latency.

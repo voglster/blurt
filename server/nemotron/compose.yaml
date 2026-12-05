@@ -1,0 +1,24 @@
+# blurt's speech-to-text server. Deploy: copy this directory to the GPU host, then
+#   docker compose up -d --build
+services:
+  nemotron-stt:
+    build: .
+    image: nemotron-stt:local
+    container_name: nemotron-stt
+    restart: unless-stopped
+    ports:
+      - "9201:9201"
+    environment:
+      # Default look-ahead when a client doesn't ask: 6 = 560 ms (blurt asks explicitly).
+      ATT_CONTEXT: "6"
+      BOOST_ALPHA: "2.0"
+    volumes:
+      # ~2.4 GB of model weights; survives rebuilds.
+      - ./hf-cache:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

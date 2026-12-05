@@ -52,6 +52,10 @@ class TranscriptAccumulator:
 
 
 class WhisperServer(Protocol):
+    # How long committing may wait for the server's final transcript before typing
+    # the last partial instead. Zero for servers whose final arrives too late to wait on.
+    final_wait_s: float
+
     def stream(self, audio_chunks: AsyncIterator[bytes]) -> AsyncIterator[TranscriptEvent]: ...
 
 
@@ -66,6 +70,8 @@ class WhisperSession:
 
 class WyomingServer:
     """Production WhisperServer: speaks Wyoming to a remote faster-whisper instance."""
+
+    final_wait_s = 0.0
 
     def __init__(self, host: str, port: int) -> None:
         self._host = host
@@ -127,6 +133,7 @@ class WhisperLiveServer:
     of transcription via a quiet-gap timeout rather than END_OF_AUDIO.
     """
 
+    final_wait_s = 0.0
     SILENCE_PADDING_SECONDS = 1.5
     QUIET_GAP_SECONDS = 0.5  # no text changes for this long after audio EOF → final
     RECV_POLL_SECONDS = 0.15
@@ -265,3 +272,70 @@ class WhisperLiveServer:
                         await send_task
                     except (asyncio.CancelledError, Exception):
                         pass
+
+
+class NemotronServer:
+    """WhisperServer for blurt's Nemotron streaming server (server/nemotron/).
+
+    Audio streams in as raw 16 kHz s16le frames and text comes back word by word
+    while the user is still talking. When the audio source ends, the server flushes
+    its look-ahead and sends a final transcript within ~100 ms, which is why this
+    backend, unlike WhisperLive, is worth waiting on at commit time.
+    """
+
+    final_wait_s = 0.5
+
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        att_context: int = 6,
+        hotwords: str = "",
+        boost_alpha: float = 2.0,
+    ) -> None:
+        self._host = host
+        self._port = port
+        self._att_context = att_context
+        self._boost = ",".join(w.strip() for w in hotwords.split(",") if w.strip())
+        self._boost_alpha = boost_alpha
+
+    def _url(self) -> str:
+        from urllib.parse import urlencode
+
+        query = {"att_context": self._att_context}
+        if self._boost:
+            query |= {"boost": self._boost, "boost_alpha": self._boost_alpha}
+        return f"ws://{self._host}:{self._port}/?{urlencode(query)}"
+
+    async def stream(
+        self, audio_chunks: AsyncIterator[bytes]
+    ) -> AsyncIterator[TranscriptEvent]:
+        from websockets.asyncio.client import connect
+
+        async with connect(self._url(), max_size=2**24) as ws:
+            async def send_audio() -> None:
+                try:
+                    async for chunk in audio_chunks:
+                        await ws.send(chunk)
+                except Exception as exc:
+                    log.info("audio stream ended: %s", exc)
+                await ws.send(json.dumps({"type": "end"}))
+
+            send_task = asyncio.create_task(send_audio())
+            try:
+                async for raw in ws:
+                    msg = json.loads(raw)
+                    kind = msg.get("type")
+                    if kind == "error":
+                        raise RuntimeError(f"nemotron: {msg.get('text')}")
+                    if kind == "partial":
+                        yield TranscriptEvent(text=msg.get("text", ""), is_final=False)
+                    elif kind == "final":
+                        yield TranscriptEvent(text=msg.get("text", ""), is_final=True)
+                        return
+            finally:
+                send_task.cancel()
+                try:
+                    await send_task
+                except (asyncio.CancelledError, Exception):
+                    pass
