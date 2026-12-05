@@ -193,3 +193,25 @@ async def test_cancel_does_not_wait_for_a_final() -> None:
     await asyncio.wait_for(d._finalize(Outcome.CANCEL), timeout=1.0)
 
     d._type_at_window.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_watch_mic_flags_a_dead_mic_then_clears_when_the_voice_arrives(monkeypatch) -> None:
+    monkeypatch.setattr("blurt.daemon._default_mic_name", lambda: "Mic (noise suppressed)")
+    d = _make_daemon_with_mocks()
+    silence = b"\x00\x00" * 1600
+    speech = (b"\x00\x30" + b"\x00\xd0") * 800
+
+    async def audio():
+        for _ in range(45):
+            yield silence
+        yield speech
+
+    passed = [c async for c in d._watch_mic(audio())]
+
+    assert len(passed) == 46
+    warnings = [c.args[0] for c in d._overlay.set_warning.call_args_list]
+    assert warnings == [
+        "Mic problem: no sound from Mic (noise suppressed). Muted or unplugged?",
+        None,
+    ]

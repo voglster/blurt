@@ -4,9 +4,11 @@ import asyncio
 import faulthandler
 import logging
 import os
+import re
 import shlex
 import signal
 import subprocess
+from collections.abc import AsyncIterator
 from enum import Enum
 from pathlib import Path
 
@@ -17,6 +19,7 @@ from blurt.config import load as load_config
 from blurt.corrections import load as load_corrections
 from blurt.hotkey import ActionEvent, Event, HotkeyListener, KeyEvent
 from blurt.injector import make_typer
+from blurt.mic_check import MicMonitor, MicProblem
 from blurt.overlay import Overlay, OverlayConfig
 from blurt.session import is_wayland
 from blurt.tray import Tray, TrayState
@@ -47,6 +50,27 @@ def _notify(summary: str, body: str) -> None:
         )
     except (FileNotFoundError, subprocess.SubprocessError):
         log.warning("notify-send unavailable")
+
+
+def _default_mic_name() -> str:
+    try:
+        out = subprocess.run(
+            ["wpctl", "inspect", "@DEFAULT_AUDIO_SOURCE@"],
+            capture_output=True, text=True, timeout=1.0,
+        ).stdout
+    except (FileNotFoundError, subprocess.SubprocessError):
+        return "the mic"
+    match = re.search(r'node\.description = "([^"]+)"', out)
+    return match.group(1) if match else "the mic"
+
+
+def _mic_warning(problem: MicProblem) -> str:
+    mic = _default_mic_name()
+    return {
+        MicProblem.SILENT: f"Mic problem: no sound from {mic}. Muted or unplugged?",
+        MicProblem.QUIET: f"Mic problem: {mic} is very quiet. Turn the gain up or move closer.",
+        MicProblem.CLIPPING: f"Mic problem: {mic} is clipping. Turn the gain down.",
+    }[problem]
 
 
 class State(Enum):
@@ -217,7 +241,7 @@ class Daemon:
         assert self._audio is not None
         session = WhisperSession(server=self._whisper_server)
         try:
-            async for event in session.run(self._audio.chunks()):
+            async for event in session.run(self._watch_mic(self._audio.chunks())):
                 self._current_text = event.text
                 self._overlay.set_text(event.text)
                 if event.is_final:
@@ -228,6 +252,18 @@ class Daemon:
             asyncio.get_event_loop().call_soon(
                 lambda: asyncio.create_task(self._auto_finalize_on_error())
             )
+
+    async def _watch_mic(self, chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+        """Pass audio through to the STT server, flagging a mic that can't be
+        dictated through on the overlay while the user is still talking."""
+        monitor = MicMonitor()
+        shown: MicProblem | None = None
+        async for chunk in chunks:
+            problem = monitor.feed(chunk)
+            if problem is not shown:
+                shown = problem
+                self._overlay.set_warning(None if problem is None else _mic_warning(problem))
+            yield chunk
 
     async def _auto_finalize_on_error(self) -> None:
         """Triggered when _run_session errors. Releases the device grab and

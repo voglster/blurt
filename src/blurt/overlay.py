@@ -433,6 +433,7 @@ class Overlay:
         self._ready = threading.Event()
         self._root: tk.Tk | None = None
         self._text_widget: tk.Text | None = None
+        self._warning_label: tk.Label | None = None
         self._pending_text: str | None = None
         self._visible: bool = False
         self._monitor: tuple[int, int, int, int] | None = None
@@ -496,6 +497,12 @@ class Overlay:
             self._pending_text = text
             return
         self._root.after(0, lambda: self._set_text_impl(text))
+
+    def set_warning(self, message: str | None) -> None:
+        """Show `message` on an amber line under the transcript; None clears it."""
+        if not self._cfg.enabled or self._root is None:
+            return
+        self._root.after(0, lambda: self._set_warning_impl(message))
 
     # --- Tk-thread internals ---
 
@@ -571,6 +578,16 @@ class Overlay:
             pady=10,
         )
         self._text_widget.pack(fill="both", expand=True)
+        self._warning_label = tk.Label(
+            self._root,
+            font=self._cfg.font,
+            bg="#1a1a1a",
+            fg="#f0a030",
+            anchor="w",
+            justify="left",
+            padx=12,
+            pady=6,
+        )
         self._text_widget.configure(state="disabled")
         self._warn_if_font_unresolved()
 
@@ -597,6 +614,7 @@ class Overlay:
                     pass
                 self._xdisplay = None
             self._text_widget = None
+            self._warning_label = None
             self._root = None
             gc.collect()
 
@@ -628,6 +646,18 @@ class Overlay:
         self._text_widget.configure(state="normal")
         self._text_widget.delete("1.0", "end")
         self._text_widget.configure(state="disabled")
+        self._set_warning_impl(None)
+
+    def _set_warning_impl(self, message: str | None) -> None:
+        label = self._warning_label
+        if label is None:
+            return
+        if message:
+            label.configure(text=f"\u26a0 {message}")
+            label.pack(side="bottom", fill="x", before=self._text_widget)
+        else:
+            label.pack_forget()
+        self._maybe_resize()
 
     def _set_text_impl(self, text: str) -> None:
         assert self._root is not None and self._text_widget is not None
@@ -658,6 +688,8 @@ class Overlay:
         font_metrics = self._text_widget.tk.call("font", "metrics", self._cfg.font, "-linespace")
         line_h = int(font_metrics)
         desired = line_count * line_h + 24  # padding
+        if self._warning_label is not None and self._warning_label.winfo_ismapped():
+            desired += self._warning_label.winfo_reqheight()
         new_h = min(max(desired, self._cfg.min_height_px), max_h)
         w, h, x, y = _overlay_geometry((mx, my, mw, mh), self._cfg, new_h)
         self._root.geometry(f"{w}x{h}+{x}+{y}")
